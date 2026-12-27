@@ -9,10 +9,7 @@ const said = document.getElementById("said");
 const phone = matchMedia("(max-width:860px)");
 const root = document.documentElement;
 
-if (location.hash.length > 1) {
-  const old = [...list.querySelectorAll("a")].find((link) => link.getAttribute("href") === location.hash.slice(1) + ".html");
-  if (old) location.replace(old.href);
-}
+const base = "/windui2-revamped/";
 
 const store = {
   get(key) {
@@ -56,16 +53,18 @@ phone.addEventListener("change", () => {
   menu.setAttribute("aria-expanded", isOpen());
 });
 
-const current = list.querySelector("[aria-current]");
-const saved = Number(store.get("scroll"));
-list.scrollTop = saved || 0;
-if (current) {
+const reveal = () => {
+  const current = list.querySelector("[aria-current]");
+  if (!current) return;
   const box = list.getBoundingClientRect();
   const row = current.getBoundingClientRect();
   if (row.top < box.top + 20 || row.bottom > box.bottom - 40) {
     list.scrollTop += row.top - box.top - box.height / 2;
   }
-}
+};
+
+list.scrollTop = Number(store.get("scroll")) || 0;
+reveal();
 addEventListener("pagehide", () => store.set("scroll", list.scrollTop));
 
 const copy = async (text) => {
@@ -129,3 +128,104 @@ document.addEventListener("keydown", (event) => {
     list.querySelector("li:not([hidden]) a")?.click();
   }
 });
+
+const main = document.getElementById("main");
+const bar = document.querySelector(".bar");
+const script = document.querySelector("script[src]").getAttribute("src");
+const pages = new Map();
+let visit = 0;
+let shown = location.pathname;
+
+const load = (path) => {
+  if (!pages.has(path)) {
+    const page = fetch(path).then(async (answer) => {
+      if (!answer.ok) throw new Error(answer.status);
+      const next = new DOMParser().parseFromString(await answer.text(), "text/html");
+      if (next.querySelector("script[src]")?.getAttribute("src") !== script) throw new Error("new version");
+      return next;
+    });
+    page.catch(() => pages.delete(path));
+    pages.set(path, page);
+  }
+  return pages.get(path);
+};
+
+const near = () => {
+  const run = window.requestIdleCallback ?? ((work) => setTimeout(work, 300));
+  run(() => main.querySelectorAll(".pager a").forEach((link) => load(link.pathname).catch(() => {})));
+};
+
+const go = async (path, top, push) => {
+  const mine = ++visit;
+  let next;
+  try {
+    next = await load(path);
+  } catch {
+    if (mine === visit) location.assign(path);
+    return;
+  }
+  if (mine !== visit) return;
+  if (push) {
+    history.replaceState({ top: scrollY }, "");
+    history.pushState({ top: 0 }, "", path);
+  }
+  shown = path;
+  document.title = next.title;
+  for (const name of ["description", "og:title", "og:description"]) {
+    const find = `meta[name="${name}"], meta[property="${name}"]`;
+    document.querySelector(find).content = next.querySelector(find).content;
+  }
+  main.replaceChildren(...[...next.getElementById("main").childNodes].map((node) => document.importNode(node, true)));
+  bar.querySelectorAll(":scope > :not(#menu)").forEach((node) => node.remove());
+  next.querySelectorAll(".bar > :not(#menu)").forEach((node) => bar.append(document.importNode(node, true)));
+  for (const link of list.querySelectorAll("a")) {
+    if (link.pathname === path) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (phone.matches) show(false);
+  reveal();
+  scrollTo({ top, behavior: "instant" });
+  main.focus({ preventScroll: true });
+  main.classList.remove("in");
+  void main.offsetWidth;
+  main.classList.add("in");
+  near();
+};
+
+const inside = (event) => {
+  const link = event.target.closest?.("a[href]");
+  if (!link || link.origin !== location.origin || !link.pathname.startsWith(base) || !link.pathname.endsWith("/") || link.hash) return null;
+  return link;
+};
+
+document.addEventListener("click", (event) => {
+  if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = inside(event);
+  if (!link) return;
+  event.preventDefault();
+  if (link.pathname === shown) {
+    visit += 1;
+    if (phone.matches) show(false);
+    scrollTo({ top: 0, behavior: "smooth" });
+  } else {
+    go(link.pathname, 0, true);
+  }
+});
+
+for (const name of ["pointerover", "pointerdown", "focusin"]) {
+  document.addEventListener(name, (event) => {
+    const link = inside(event);
+    if (link) load(link.pathname).catch(() => {});
+  }, { passive: true });
+}
+
+history.scrollRestoration = "manual";
+if (history.state?.top) scrollTo({ top: history.state.top, behavior: "instant" });
+addEventListener("pagehide", () => history.replaceState({ top: scrollY }, ""));
+addEventListener("popstate", (event) => {
+  if (location.pathname !== shown) go(location.pathname, event.state?.top ?? 0, false);
+});
+
+const old = location.pathname === base && location.hash.length > 1 && list.querySelector(`a[href="${base}${CSS.escape(location.hash.slice(1))}/"]`);
+if (old) location.replace(old.href);
+else near();
