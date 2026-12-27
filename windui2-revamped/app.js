@@ -42,12 +42,29 @@ document.addEventListener("click", async (event) => {
   }
 });
 
-const toggle = (open) => {
-  side.classList.toggle("open", open);
-  menu.setAttribute("aria-expanded", open);
+const phone = matchMedia("(max-width:860px)");
+
+const update = () => {
+  const shown = phone.matches ? side.classList.contains("open") : !document.body.classList.contains("folded");
+  menu.setAttribute("aria-expanded", shown);
 };
 
-menu.addEventListener("click", () => toggle(!side.classList.contains("open")));
+const toggle = (open) => {
+  side.classList.toggle("open", open);
+  update();
+};
+
+menu.addEventListener("click", () => {
+  if (phone.matches) {
+    toggle(!side.classList.contains("open"));
+  } else {
+    document.body.classList.toggle("folded");
+    update();
+  }
+});
+
+phone.addEventListener("change", () => toggle(false));
+update();
 
 search.addEventListener("input", () => {
   const text = search.value.trim().toLowerCase();
@@ -72,7 +89,8 @@ document.addEventListener("keydown", (event) => {
     }
   } else if (event.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) {
     event.preventDefault();
-    if (getComputedStyle(menu.parentElement).display !== "none") toggle(true);
+    document.body.classList.remove("folded");
+    toggle(phone.matches);
     search.focus();
   } else if (event.key === "Enter" && document.activeElement === search) {
     const first = links.find((link) => !link.parentElement.hidden);
